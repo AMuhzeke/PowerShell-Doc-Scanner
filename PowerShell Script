@@ -1,0 +1,47 @@
+function Test-WordDoc {
+    param (
+        [Parameter(Mandatory=$true)]
+        [string]$FilePath
+    )
+
+    if (-not (Test-Path $FilePath)) {
+        Write-Error "File not found: $FilePath"
+        return
+    }
+
+    $resolvedPath = (Resolve-Path $FilePath).Path
+    Write-Host "1. Running Windows Defender scan..." -ForegroundColor Cyan
+    & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $resolvedPath
+
+    Write-Host "`n2. Inspecting internal archive structure..." -ForegroundColor Cyan
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($resolvedPath)
+
+    $macros = $zip.Entries | Where-Object { $_.FullName -match "vbaProject\.bin" }
+    if ($macros) { 
+        Write-Warning "ALERT: Embedded VBA Macro (vbaProject.bin) found!" 
+    } else {
+        Write-Host "No embedded macros found." -ForegroundColor Green
+    }
+
+    $externalFound = $false
+    $rels = $zip.Entries | Where-Object { $_.FullName -like "*.rels" }
+    foreach ($rel in $rels) {
+        $reader = New-Object System.IO.StreamReader($rel.Open())
+        $content = $reader.ReadToEnd()
+        $reader.Close()
+        if ($content -match 'TargetMode="External"') {
+            $externalFound = $true
+            Write-Warning "External target in $($rel.FullName):"
+            [regex]::Matches($content, 'Target="([^"]+)"') | ForEach-Object { 
+                Write-Host " -> $($_.Groups[1].Value)" -ForegroundColor Yellow
+            }
+        }
+    }
+
+    if (-not $externalFound) {
+        Write-Host "No external links or remote templates found." -ForegroundColor Green
+    }
+
+    $zip.Dispose()
+}
