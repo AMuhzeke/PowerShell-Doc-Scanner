@@ -1,0 +1,3 @@
+Modern Office Formats Only: The internal archive inspection applies to XML-based Office formats (.docx, .docm) introduced in Office 2007+.
+
+Legacy .doc Files: Older binary .doc files use the OLE2 Compound File Binary Format and cannot be unpacked as ZIP archives. For legacy files, use dedicated static analysis tools such as oletools.
