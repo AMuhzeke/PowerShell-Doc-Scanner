@@ -1,0 +1,93 @@
+---
+
+### 2. `Test-WordDoc.ps1`
+
+Save this as a `.ps1` file in the root of your repository so users can easily clone and run it:
+
+```powershell
+<#
+.SYNOPSIS
+    Scans a modern Word document (.docx/.docm) using Windows Defender and inspects its internal archive for macros and external links.
+
+.DESCRIPTION
+    Performs a targeted Microsoft Defender scan via MpCmdRun.exe and opens the OpenXML ZIP container using .NET compression libraries to check for embedded VBA macros (vbaProject.bin) and Remote Template Injection payloads (TargetMode="External") without launching Microsoft Word.
+
+.PARAMETER FilePath
+    The path to the .docx or .docm file to inspect.
+
+.EXAMPLE
+    Test-WordDoc -FilePath "C:\Downloads\Suspicious_Invoice.docx"
+#>
+function Test-WordDoc {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true)]
+        [ValidateNotNullOrEmpty()]
+        [string]$FilePath
+    )
+
+    process {
+        if (-not (Test-Path -Path $FilePath -PathType Leaf)) {
+            Write-Error "File not found: $FilePath"
+            return
+        }
+
+        $resolvedPath = (Resolve-Path -Path $FilePath).Path
+        $defenderPath = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+
+        # 1. Windows Defender Signature Scan
+        Write-Host "`n[1/2] Running Windows Defender scan..." -ForegroundColor Cyan
+        if (Test-Path $defenderPath) {
+            & $defenderPath -Scan -ScanType 3 -File $resolvedPath
+        } else {
+            Write-Warning "MpCmdRun.exe not found at $defenderPath. Skipping Defender scan."
+        }
+
+        # 2. Internal OpenXML Archive Inspection
+        Write-Host "`n[2/2] Inspecting internal archive structure..." -ForegroundColor Cyan
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+        $zip = $null
+        try {
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($resolvedPath)
+
+            # Check for embedded VBA macros (vbaProject.bin)
+            $macros = $zip.Entries | Where-Object { $_.FullName -match "vbaProject\.bin" }
+            if ($macros) {
+                Write-Warning "ALERT: Embedded VBA Macro (vbaProject.bin) found! Do not enable content."
+            } else {
+                Write-Host "[OK] No embedded macros found." -ForegroundColor Green
+            }
+
+            # Check for external remote templates or links
+            $externalFound = $false
+            $rels = $zip.Entries | Where-Object { $_.FullName -like "*.rels" }
+            foreach ($rel in $rels) {
+                $stream = $rel.Open()
+                $reader = New-Object System.IO.StreamReader($stream)
+                $content = $reader.ReadToEnd()
+                $reader.Close()
+                $stream.Close()
+
+                if ($content -match 'TargetMode="External"') {
+                    $externalFound = $true
+                    Write-Warning "External target found in $($rel.FullName):"
+                    [regex]::Matches($content, 'Target="([^"]+)"') | ForEach-Object {
+                        Write-Host "  -> $($_.Groups[1].Value)" -ForegroundColor Yellow
+                    }
+                }
+            }
+
+            if (-not $externalFound) {
+                Write-Host "[OK] No external links or remote templates found." -ForegroundColor Green
+            }
+        }
+        catch [System.IO.InvalidDataException] {
+            Write-Warning "File is not a valid OpenXML (.docx/.docm) archive. If this is a legacy binary .doc file, use oletools for static analysis."
+        }
+        finally {
+            if ($null -ne $zip) {
+                $zip.Dispose()
+            }
+        }
+    }
