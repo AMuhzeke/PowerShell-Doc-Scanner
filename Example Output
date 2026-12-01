@@ -1,0 +1,9 @@
+1. Running Windows Defender scan...
+Scan starting...
+Scan finished.
+Scanning C:\Users\Admin\Downloads\Invoice_2026.docx found no threats.
+
+2. Inspecting internal archive structure...
+WARNING: ALERT: Embedded VBA Macro (vbaProject.bin) found!
+WARNING: External target in word/_rels/settings.xml.rels:
+ -> [http://malicious-domain.example.com/payload.dotm](http://malicious-domain.example.com/payload.dotm)
